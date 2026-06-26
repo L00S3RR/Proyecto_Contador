@@ -1,0 +1,14 @@
+venv/
+__pycache__/
+*.pyc
+*.pyo
+modelo/*.pkl
+features.npy
+labels.npy
+datos/*.csv
+datos_csi.csv
+app_movil/node_modules/
+app_movil/.expo/
+app_movil/dist/
+app_movil/expo_output.txt
+ESP32-CSI-Tool/

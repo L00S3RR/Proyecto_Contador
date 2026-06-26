@@ -1,0 +1,11 @@
+numpy>=2.0
+scipy>=1.13
+pandas>=2.2
+scikit-learn>=1.5
+xgboost>=2.0
+pyserial>=3.5
+joblib>=1.4
+matplotlib>=3.9
+seaborn>=0.13
+python-socketio>=5.11
+python-engineio>=4.9

@@ -1,0 +1,355 @@
+================================================================================
+DOCUMENTACION DEL PROYECTO: CONTADOR DE PERSONAS POR WI-FI CSI
+================================================================================
+
+INDICE
+  1. Descripcion General
+  2. Estructura del Proyecto
+  3. Requisitos e Instalacion
+  4. Pipeline de Procesamiento
+  5. Descripcion de Modulos
+  6. Archivos de Datos
+  7. Despliegue en la Nube
+  8. Aplicacion Movil
+  9. Autores y Contacto
+
+================================================================================
+1. DESCRIPCION GENERAL
+================================================================================
+
+Sistema de conteo de personas en tiempo real utilizando senales Wi-Fi
+(Channel State Information - CSI) capturadas por un microcontrolador ESP32.
+
+El sistema utiliza un modelo de Machine Learning (XGBoost) para clasificar
+el numero de personas presentes en un ambiente, basandose en las
+perturbaciones que los cuerpos humanos generan en las senales Wi-Fi al
+propagarse por el espacio.
+
+Arquitectura general:
+  ESP32 (firmware ESP32-CSI-Tool) -> Serial (UART) -> PC
+    -> Python (procesamiento CSI + modelo ML)
+      -> Dashboard web en EC2 via SocketIO
+      -> App movil React Native
+
+================================================================================
+2. ESTRUCTURA DEL PROYECTO
+================================================================================
+
+D:\proyecto_contador\
+│
+├── config.py                      # Configuracion centralizada
+├── csi_utils.py                   # Procesamiento de senal CSI
+├── recolectar_datos.py            # Recoleccion de datos desde ESP32
+├── procesar_csi.py                # Extraccion de features desde archivos CSV
+├── entrenar_modelo.py             # Entrenamiento del modelo XGBoost
+├── contador_tiempo_real.py        # Inferencia en tiempo real
+├── enviar_dashboard.py            # Inferencia + envio a dashboard EC2
+├── verificar.py                   # Script auxiliar de verificacion
+├── requirements.txt               # Dependencias Python
+│
+├── datos_csi.csv                  # Archivo de ejemplo de datos crudos
+├── features.npy                   # Matrix de features (Numpy)
+├── labels.npy                     # Etiquetas (Numpy)
+│
+├── datos/                         # Datos recolectados (archivos CSV)
+│   ├── csi_0personas_*.csv       # 0 personas (3 sesiones)
+│   ├── csi_1personas_*.csv       # 1 persona  (3 sesiones)
+│   ├── csi_2personas_*.csv       # 2 personas (1 sesion)
+│   ├── csi_3personas_*.csv       # 3 personas (1 sesion)
+│   ├── csi_4personas_*.csv       # 4 personas (1 sesion)
+│   └── csi_5personas_*.csv       # 5 personas (1 sesion)
+│
+├── modelo/                        # Modelo entrenado y artefactos
+│   ├── modelo_xgboost.pkl        # Clasificador XGBoost serializado
+│   ├── scaler.pkl                 # Escalador StandardScaler
+│   └── inverso_mapeo.pkl         # Mapeo de clases codificadas a originales
+│
+├── app_movil/                     # Aplicacion web/movil
+│   ├── server.py                 # Servidor Flask + SocketIO (con modo control)
+│   ├── servidor.py               # Servidor Flask + SocketIO (simple)
+│   ├── index.html                # Dashboard web con Chart.js
+│   ├── control.html              # Pagina de control manual
+│   ├── App.js                    # App React Native (Expo)
+│   ├── app.json                  # Configuracion Expo
+│   └── package.json              # Dependencias Node.js
+│
+├── ESP32-CSI-Tool/                # Herramienta oficial para CSI en ESP32
+│   ├── active_sta/               # Modo Station (cliente Wi-Fi)
+│   ├── active_ap/                # Modo Access Point
+│   ├── passive/                  # Modo pasivo (sniffer)
+│   ├── python_utils/             # Utilidades Python (parseo, graficas)
+│   │   ├── parse_csi.py          # Parseo de datos CSI
+│   │   ├── read_stdin.py         # Lectura de stdin
+│   │   ├── serial_append_time.py # Agregar timestamp a datos CSI
+│   │   ├── serial_measure_rate.py# Medir tasa de paquetes CSI
+│   │   ├── serial_plot_csi_live.py# Grafica en tiempo real de amplitudes
+│   │   └── wait_timer.py         # Temporizador de intervalo
+│   ├── docs/                     # Documentacion oficial
+│   └── _components/              # Componentes ESP-IDF compartidos
+│
+└── venv/                          # Entorno virtual Python
+
+================================================================================
+3. REQUISITOS E INSTALACION
+================================================================================
+
+3.1 Hardware
+  - Microcontrolador ESP32 con firmware ESP32-CSI-Tool
+    (https://github.com/esp32-csi-tool/ESP32-CSI-Tool)
+  - Cable USB para conexion serial
+
+3.2 Software - Python
+  - Python 3.10+
+  - Dependencias (requirements.txt):
+      numpy>=2.0
+      scipy>=1.13
+      pandas>=2.2
+      scikit-learn>=1.5
+      xgboost>=2.0
+      pyserial>=3.5
+      joblib>=1.4
+      matplotlib>=3.9
+      seaborn>=0.13
+      python-socketio>=5.11
+      python-engineio>=4.9
+
+3.3 Software - App Movil (opcional)
+  - Node.js 18+
+  - Expo CLI
+  - Dispositivo movil con Expo Go
+
+3.4 Instalacion rapida
+  pip install -r requirements.txt
+
+================================================================================
+4. PIPELINE DE PROCESAMIENTO
+================================================================================
+
+  ESP32 (CSI crudo)
+       │
+       ▼
+  [1] RECOLECCION DE DATOS (recolectar_datos.py)
+       ├── Lee linea por linea desde puerto serial (COM3, 115200 baud)
+       ├── Filtra lineas que contienen "CSI_DATA"
+       └── Guarda en CSV: {personas, raw_data}
+       │
+       ▼
+  [2] PARSEO DE CSI (csi_utils.py - parsear_csi)
+       ├── Extrae valores IQ entre corchetes "[" y "]"
+       ├── Convierte string a lista de enteros (128 valores = 64 subportadoras)
+       └── Calcula amplitud = sqrt(I^2 + Q^2) por subportadora
+       │
+       ▼
+  [3] FILTRADO (csi_utils.py - aplicar_filtros)
+       ├── Filtro Hampel: elimina outliers por subportadora
+       │   (ventana=5, umbral=3 desviaciones MAD)
+       └── Filtro Savitzky-Golay: suavizado por subportadora
+           (ventana=11, orden=3)
+       │
+       ▼
+  [4] VENTANEO Y EXTRACCION DE FEATURES (csi_utils.py - extraer_features)
+       ├── Ventana deslizante: 200 paquetes, overlap de 100
+       └── Features calculados por ventana:
+           ├── Desviacion estandar (por subportadora, 64 features)
+           ├── Media (por subportadora, 64 features)
+           ├── Rango intercuartilico IQR (por subportadora, 64 features)
+           ├── Minimo (por subportadora, 64 features)
+           ├── Maximo (por subportadora, 64 features)
+           ├── Mediana de distancia Euclidea entre paquetes (1 feature)
+           ├── Desviacion estandar de distancia Euclidea (1 feature)
+           ├── Energia Doppler (FFT en bajas frecuencias) (1 feature)
+           └── Correlacion media entre subportadoras (1 feature)
+           Total: 323 features por ventana
+       │
+       ▼
+  [5] ENTRENAMIENTO (entrenar_modelo.py)
+       ├── Carga features.npy y labels.npy
+       ├── Escalado con StandardScaler
+       ├── Cross-validation estratificada (3 folds)
+       ├── Modelo: XGBoost Classifier
+       │   ├── n_estimators=200
+       │   ├── max_depth=6
+       │   ├── learning_rate=0.1
+       │   ├── subsample=0.8
+       │   └── colsample_bytree=0.8
+       ├── Train/Test split: 80/20 estratificado
+       └── Guarda: modelo_xgboost.pkl, scaler.pkl, inverso_mapeo.pkl
+       │
+       ▼
+  [6] INFERENCIA EN TIEMPO REAL (contador_tiempo_real.py)
+       ├── Acumula buffer de 200 paquetes CSI
+       ├── Aplica mismo pipeline de filtrado + features
+       ├── Escala features con scaler.pkl
+       ├── Predice con modelo_xgboost.pkl
+       └── Suavizado: media movil de ultimas 5 predicciones
+       │
+       ▼
+  [7] DASHBOARD EN LA NUBE (enviar_dashboard.py)
+       └── Misma logica que [6] pero emite datos via SocketIO
+           a un servidor EC2 (http://3.23.127.10:5000)
+
+================================================================================
+5. DESCRIPCION DE MODULOS
+================================================================================
+
+5.1 config.py
+  Archivo central de configuracion con todas las constantes del sistema:
+  - PUERTO_ESP32: puerto serial (COM3)
+  - BAUD_RATE: velocidad de comunicacion (115200)
+  - TAM_VENTANA: tamano de ventana deslizante (200 paquetes)
+  - OVERLAP: superposicion entre ventanas (100 paquetes)
+  - Parametros de filtros Hampel y Savitzky-Golay
+  - Rutas de archivos de datos y modelo
+  - EC2_URL: direccion del servidor en la nube
+  - HISTORIAL_SUAVIDAD: ventana para suavizado de predicciones (5)
+
+5.2 csi_utils.py
+  Biblioteca de funciones de procesamiento de senal CSI:
+  - parsear_csi(raw_line): extrae valores enteros del string crudo
+  - extraer_amplitud(csi_valores): calcula amplitudes IQ -> 64 subportadoras
+  - hampel_filter(datos, ventana, umbral): filtro de outliers basado en MAD
+  - suavizar_savgol(datos, ventana, orden): suavizado Savitzky-Golay
+  - aplicar_filtros(amplitudes_array): aplica ambos filtros a todas las subportadoras
+  - extraer_features(ventana_amplitudes): calcula 323 features estadisticos,
+    espectrales y de correlacion
+
+5.3 recolectar_datos.py
+  Script para capturar datos etiquetados desde el ESP32:
+  - Conexion serial con el ESP32
+  - Solicita al usuario: numero de personas y duracion de la sesion
+  - Guarda cada linea CSI_DATA en un archivo CSV
+  - Muestra heatmap en vivo de amplitudes de subportadoras
+  - Nombre de archivo: csi_{N}personas_{timestamp}.csv
+
+5.4 procesar_csi.py
+  Procesamiento offline de archivos CSV recolectados:
+  - Lee todos los archivos csi_*.csv de la carpeta datos/
+  - Para cada archivo: extrae amplitudes, aplica filtros, ventaneo y features
+  - Acumula todos los features y labels en matrices Numpy
+  - Guarda features.npy y labels.npy en la raiz del proyecto
+
+5.5 entrenar_modelo.py
+  Entrenamiento del clasificador XGBoost:
+  - Carga features y labels
+  - Mapea clases originales a indices secuenciales (0, 1, 2, ...)
+  - Maneja valores NaN/Inf
+  - Escala con StandardScaler
+  - Cross-validation estratificada
+  - Entrena modelo XGBoost
+  - Evaluacion en test set: accuracy, classification report, confusion matrix
+  - Persiste modelo, scaler y mapeo inverso en carpeta modelo/
+
+5.6 contador_tiempo_real.py
+  Sistema de conteo en produccion:
+  - Carga modelo, scaler y mapeo desde archivos
+  - Buffer circular de 200 paquetes CSI
+  - Por cada buffer lleno: filtra, extrae features, escala, predice
+  - Suavizado con media movil (ventana = HISTORIAL_SUAVIDAD)
+  - Muestra en consola: timestamp, personas detectadas, confianza
+
+5.7 enviar_dashboard.py
+  Version del contador que transmite datos a un servidor remoto:
+  - Misma logica que contador_tiempo_real.py
+  - Se conecta via SocketIO al servidor EC2
+  - Envia: numero de personas, confianza, amplitudes CSI, estado de conexion
+
+5.8 verificar.py
+  Script simple para verificar contenido del archivo datos_csi.csv
+
+5.9 app_movil/server.py
+  Servidor Flask-SocketIO para el dashboard web:
+  - Sirve index.html (dashboard) y control.html (control manual)
+  - Recibe datos del ESP32 via SocketIO (evento 'actualizar_datos')
+  - Permite modo control manual donde el usuario ingresa el conteo
+  - Endpoint REST POST /api/personas para la app movil
+  - Mantiene historial de ultimas 1000 lecturas
+
+5.10 app_movil/servidor.py
+  Version simplificada del servidor (sin modo control manual):
+  - Funcionalidad basica de recepcion y reenvio de datos
+  - Endpoint REST POST /api/personas
+
+5.11 app_movil/App.js
+  Aplicacion React Native (Expo) para dispositivos moviles:
+  - Interfaz simple para ingresar manualmente el numero de personas
+  - Envia dato via HTTP POST al servidor EC2
+  - Muestra estado de conexion y ultimo valor enviado
+
+================================================================================
+6. ARCHIVOS DE DATOS
+================================================================================
+
+6.1 Datos recolectados (datos/)
+  - 10 sesiones de recoleccion con 0 a 5 personas
+  - Cada archivo contiene:
+      personas: etiqueta de ground truth (0-5)
+      raw_data: linea completa de CSI_DATA del ESP32
+
+6.2 Matrices Numpy
+  - features.npy: matriz de 323 columnas (features) por N ventanas
+  - labels.npy: vector de N etiquetas (0-5 personas)
+
+6.3 Modelos entrenados (modelo/)
+  - modelo_xgboost.pkl: clasificador XGBoost entrenado
+  - scaler.pkl: objeto StandardScaler ajustado a los datos de entrenamiento
+  - inverso_mapeo.pkl: diccionario {indice_codificado: valor_original}
+    Ejemplo: {0: 0, 1: 1, 2: 2, 3: 3, 4: 4, 5: 5}
+
+================================================================================
+7. DESPLIEGUE EN LA NUBE
+================================================================================
+
+El sistema se despliega en una instancia AWS EC2 con la siguiente configuracion:
+
+Servidor: Flask + Flask-SocketIO en puerto 5000
+URL: http://3.23.127.10:5000
+
+Flujo de datos:
+  1. ESP32 -> PC via Serial (USB)
+  2. PC (enviar_dashboard.py) -> EC2 via SocketIO (WebSocket)
+  3. EC2 -> Navegadores web via SocketIO (tiempo real)
+  4. App movil -> EC2 via HTTP POST (ingreso manual de datos)
+
+La pagina de control (/control) permite alternar entre:
+  - Modo automatico: datos provenientes del modelo ML
+  - Modo manual: datos ingresados por el usuario (para validacion/labeling)
+
+================================================================================
+8. APLICACION MOVIL
+================================================================================
+
+La aplicacion movil (React Native / Expo) permite:
+  - Ingresar manualmente el numero de personas observadas
+  - Enviar el dato al servidor EC2
+  - Visualizar estado de conexion
+
+Para ejecutar la app movil:
+  cd app_movil
+  npm install
+  npx expo start
+
+Escanea el codigo QR con Expo Go en tu dispositivo movil.
+
+================================================================================
+9. FLUJO DE TRABAJO RECOMENDADO
+================================================================================
+
+Paso 1: Recolectar datos
+  python recolectar_datos.py
+  (ingresar numero de personas y duracion)
+
+Paso 2: Procesar datos
+  python procesar_csi.py
+
+Paso 3: Entrenar modelo
+  python entrenar_modelo.py
+
+Paso 4: Probar en tiempo real (local)
+  python contador_tiempo_real.py
+
+Paso 5: Enviar a dashboard (si hay servidor EC2)
+  python enviar_dashboard.py
+
+================================================================================
+FIN DE LA DOCUMENTACION
+================================================================================

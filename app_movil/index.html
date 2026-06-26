@@ -1,0 +1,420 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>CSI Lab - Monitor de Ocupación</title>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/socket.io/4.7.2/socket.io.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.0/chart.umd.min.js"></script>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body {
+            font-family: 'Segoe UI', sans-serif;
+            background: #0a0e1a;
+            color: #e0e6ff;
+            min-height: 100vh;
+        }
+        header {
+            background: linear-gradient(135deg, #1a1f3a, #0d1224);
+            padding: 20px 30px;
+            border-bottom: 2px solid #2a3a6a;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            flex-wrap: wrap;
+            gap: 10px;
+        }
+        header h1 { font-size: 1.5rem; color: #4a9eff; }
+        header p { font-size: 0.85rem; color: #8899bb; }
+        .header-right {
+            display: flex;
+            align-items: center;
+            gap: 12px;
+        }
+        .estado-conexion {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            font-size: 0.85rem;
+        }
+        .dot {
+            width: 10px; height: 10px;
+            border-radius: 50%;
+            background: #ff4444;
+            animation: pulse 2s infinite;
+        }
+        .dot.conectado { background: #44ff88; }
+        .control-badge {
+            display: none;
+            padding: 4px 12px;
+            border-radius: 20px;
+            font-size: 0.75rem;
+            font-weight: 600;
+            text-transform: uppercase;
+            letter-spacing: 0.5px;
+            background: #1a3a1a;
+            border: 1px solid #44ff88;
+            color: #44ff88;
+            white-space: nowrap;
+        }
+        .control-badge.activo { display: inline-block; }
+        @keyframes pulse {
+            0%, 100% { opacity: 1; }
+            50% { opacity: 0.4; }
+        }
+        .grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+            gap: 20px;
+            padding: 25px;
+        }
+        .card {
+            background: #131929;
+            border: 1px solid #1e2d4a;
+            border-radius: 12px;
+            padding: 20px;
+        }
+        .card h3 {
+            font-size: 0.8rem;
+            color: #6677aa;
+            text-transform: uppercase;
+            letter-spacing: 1px;
+            margin-bottom: 15px;
+        }
+        .contador-grande {
+            font-size: 5rem;
+            font-weight: bold;
+            color: #4a9eff;
+            text-align: center;
+            line-height: 1;
+        }
+        .contador-label {
+            text-align: center;
+            color: #8899bb;
+            font-size: 0.9rem;
+            margin-top: 8px;
+        }
+        .fuente-label {
+            text-align: center;
+            font-size: 0.75rem;
+            margin-top: 4px;
+            color: #556688;
+        }
+        .confianza-barra {
+            background: #1e2d4a;
+            border-radius: 10px;
+            height: 12px;
+            margin-top: 15px;
+            overflow: hidden;
+        }
+        .confianza-fill {
+            height: 100%;
+            background: linear-gradient(90deg, #4a9eff, #44ff88);
+            border-radius: 10px;
+            transition: width 0.5s ease;
+            width: 0%;
+        }
+        .confianza-texto {
+            text-align: center;
+            font-size: 1.8rem;
+            font-weight: bold;
+            color: #44ff88;
+            margin-top: 10px;
+        }
+        .timestamp {
+            text-align: center;
+            color: #556688;
+            font-size: 0.8rem;
+            margin-top: 10px;
+        }
+        .ocupacion-visual {
+            display: grid;
+            grid-template-columns: repeat(5, 1fr);
+            gap: 8px;
+            margin-top: 10px;
+        }
+        .persona-icon {
+            width: 100%;
+            aspect-ratio: 1;
+            border-radius: 8px;
+            background: #1e2d4a;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 1.5rem;
+            transition: all 0.3s ease;
+        }
+        .persona-icon.activo {
+            background: #1a3a6a;
+            box-shadow: 0 0 10px #4a9eff55;
+        }
+        .btn-historial {
+            background: linear-gradient(135deg, #1a3a6a, #0d2244);
+            color: #4a9eff;
+            border: 1px solid #2a5a9a;
+            padding: 12px 24px;
+            border-radius: 8px;
+            cursor: pointer;
+            font-size: 0.9rem;
+            width: 100%;
+            margin-top: 10px;
+            transition: all 0.3s;
+        }
+        .btn-historial:hover {
+            background: linear-gradient(135deg, #2a4a8a, #1a3264);
+            box-shadow: 0 0 15px #4a9eff33;
+        }
+        .modal {
+            display: none;
+            position: fixed;
+            top: 0; left: 0;
+            width: 100%; height: 100%;
+            background: rgba(0,0,0,0.8);
+            z-index: 1000;
+            justify-content: center;
+            align-items: center;
+        }
+        .modal.activo { display: flex; }
+        .modal-content {
+            background: #131929;
+            border: 1px solid #1e2d4a;
+            border-radius: 12px;
+            padding: 25px;
+            width: 90%;
+            max-width: 800px;
+            max-height: 80vh;
+            overflow-y: auto;
+        }
+        .modal-header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            margin-bottom: 20px;
+        }
+        .modal-header h2 { color: #4a9eff; }
+        .btn-cerrar {
+            background: #ff4444;
+            color: white;
+            border: none;
+            padding: 8px 16px;
+            border-radius: 6px;
+            cursor: pointer;
+            font-size: 0.9rem;
+        }
+        canvas { max-height: 300px; }
+        .csi-chart-container { position: relative; height: 200px; }
+    </style>
+</head>
+<body>
+
+<header>
+    <div>
+        <h1>📡 CSI Lab Monitor</h1>
+        <p>Sistema de Conteo de Personas por Wi-Fi CSI</p>
+    </div>
+    <div class="header-right">
+        <span class="control-badge" id="control-badge">Control Manual</span>
+        <div class="estado-conexion">
+            <div class="dot" id="dot-conexion"></div>
+            <span id="texto-conexion">ESP32 Desconectado</span>
+        </div>
+    </div>
+</header>
+
+<div class="grid">
+
+    <div class="card">
+        <h3>Personas Detectadas</h3>
+        <div class="contador-grande" id="contador-personas">0</div>
+        <div class="contador-label">personas en el laboratorio</div>
+        <div class="fuente-label" id="fuente-label"></div>
+        <div class="timestamp" id="ultimo-update">Sin datos</div>
+    </div>
+
+    <div class="card">
+        <h3>Nivel de Confianza</h3>
+        <div class="confianza-texto" id="confianza-texto">0%</div>
+        <div class="confianza-barra">
+            <div class="confianza-fill" id="confianza-fill"></div>
+        </div>
+        <div class="contador-label" style="margin-top:10px">Confianza del modelo</div>
+    </div>
+
+    <div class="card">
+        <h3>Ocupación Visual</h3>
+        <div class="ocupacion-visual" id="ocupacion-visual">
+        </div>
+    </div>
+
+    <div class="card" style="grid-column: span 2;">
+        <h3>Señal CSI en Vivo</h3>
+        <div class="csi-chart-container">
+            <canvas id="csi-chart"></canvas>
+        </div>
+    </div>
+
+    <div class="card">
+        <h3>Historial de Ocupación</h3>
+        <p style="color:#8899bb; font-size:0.85rem; margin-bottom:15px;">
+            Ver el registro histórico de ocupación por sesión
+        </p>
+        <button class="btn-historial" onclick="abrirHistorial()">
+            📊 Ver Historial Completo
+        </button>
+    </div>
+
+</div>
+
+<div class="modal" id="modal-historial">
+    <div class="modal-content">
+        <div class="modal-header">
+            <h2>📊 Historial de Ocupación</h2>
+            <button class="btn-cerrar" onclick="cerrarHistorial()">✕ Cerrar</button>
+        </div>
+        <canvas id="historial-chart"></canvas>
+    </div>
+</div>
+
+<script>
+const socket = io();
+let csiChart, historialChart;
+let csiData = Array(64).fill(0);
+
+const ctxCsi = document.getElementById('csi-chart').getContext('2d');
+csiChart = new Chart(ctxCsi, {
+    type: 'line',
+    data: {
+        labels: Array.from({length: 64}, (_, i) => i+1),
+        datasets: [{
+            label: 'Amplitud CSI',
+            data: csiData,
+            borderColor: '#4a9eff',
+            backgroundColor: '#4a9eff22',
+            borderWidth: 1.5,
+            pointRadius: 0,
+            fill: true,
+            tension: 0.4
+        }]
+    },
+    options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        animation: { duration: 0 },
+        plugins: { legend: { display: false } },
+        scales: {
+            x: { ticks: { color: '#556688' }, grid: { color: '#1e2d4a' } },
+            y: { ticks: { color: '#556688' }, grid: { color: '#1e2d4a' } }
+        }
+    }
+});
+
+function actualizarOcupacion(personas) {
+    const max = 20;
+    const container = document.getElementById('ocupacion-visual');
+    container.innerHTML = '';
+    for (let i = 0; i < max; i++) {
+        const div = document.createElement('div');
+        div.className = 'persona-icon' + (i < personas ? ' activo' : '');
+        div.textContent = i < personas ? '🧑' : '⬜';
+        container.appendChild(div);
+    }
+}
+
+socket.on('datos_live', function(data) {
+    document.getElementById('contador-personas').textContent = data.personas;
+    document.getElementById('confianza-texto').textContent = data.confianza.toFixed(1) + '%';
+    document.getElementById('confianza-fill').style.width = data.confianza + '%';
+    document.getElementById('ultimo-update').textContent = 'Actualizado: ' + data.timestamp;
+
+    const dot = document.getElementById('dot-conexion');
+    const texto = document.getElementById('texto-conexion');
+    if (data.esp32_conectado) {
+        dot.classList.add('conectado');
+        texto.textContent = 'ESP32 Conectado';
+    } else {
+        dot.classList.remove('conectado');
+        texto.textContent = 'ESP32 Desconectado';
+    }
+
+    const badge = document.getElementById('control-badge');
+    const fuente = document.getElementById('fuente-label');
+    if (data.modo_control) {
+        badge.classList.add('activo');
+        badge.textContent = 'Control Manual';
+        fuente.textContent = 'Fuente: Control manual';
+    } else {
+        badge.classList.remove('activo');
+        fuente.textContent = 'Fuente: ESP32 (sensor CSI)';
+    }
+
+    actualizarOcupacion(data.personas);
+
+    if (data.csi_data && data.csi_data.length > 0) {
+        csiChart.data.datasets[0].data = data.csi_data;
+        csiChart.update();
+    }
+});
+
+socket.on('modo_actualizado', function(data) {
+    const badge = document.getElementById('control-badge');
+    if (data.activo) {
+        badge.classList.add('activo');
+    } else {
+        badge.classList.remove('activo');
+    }
+});
+
+function abrirHistorial() {
+    document.getElementById('modal-historial').classList.add('activo');
+    socket.emit('obtener_historial');
+}
+
+function cerrarHistorial() {
+    document.getElementById('modal-historial').classList.remove('activo');
+}
+
+socket.on('historial_data', function(data) {
+    const labels = data.map(d => d.timestamp);
+    const valores = data.map(d => d.personas);
+
+    if (historialChart) historialChart.destroy();
+
+    const ctx = document.getElementById('historial-chart').getContext('2d');
+    historialChart = new Chart(ctx, {
+        type: 'line',
+        data: {
+            labels: labels,
+            datasets: [{
+                label: 'Personas',
+                data: valores,
+                borderColor: '#4a9eff',
+                backgroundColor: '#4a9eff22',
+                borderWidth: 2,
+                fill: true,
+                tension: 0.3,
+                pointRadius: 2
+            }]
+        },
+        options: {
+            responsive: true,
+            plugins: {
+                legend: { labels: { color: '#e0e6ff' } }
+            },
+            scales: {
+                x: {
+                    ticks: { color: '#556688', maxTicksLimit: 10 },
+                    grid: { color: '#1e2d4a' }
+                },
+                y: {
+                    ticks: { color: '#556688' },
+                    grid: { color: '#1e2d4a' },
+                    min: 0
+                }
+            }
+        }
+    });
+});
+</script>
+
+</body>
+</html>

@@ -1,0 +1,300 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>Control CSI</title>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/socket.io/4.7.2/socket.io.min.js"></script>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+    body {
+      font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
+      background: #0a0e1a;
+      color: #e0e6ff;
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      padding: 20px;
+    }
+    .container { width: 100%; max-width: 400px; }
+    header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding-bottom: 20px;
+      border-bottom: 1px solid #1e2d4a;
+      margin-bottom: 24px;
+    }
+    h1 { font-size: 1.3rem; color: #4a9eff; font-weight: 600; }
+    .estado {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 0.8rem;
+      color: #8899bb;
+    }
+    .dot {
+      width: 10px; height: 10px;
+      border-radius: 50%;
+      background: #ff4444;
+    }
+    .dot.on { background: #44ff88; }
+    .dot.connecting { background: #ffaa00; animation: pulse 1s infinite; }
+    @keyframes pulse {
+      0%, 100% { opacity: 1; }
+      50% { opacity: 0.3; }
+    }
+    .card {
+      background: #131929;
+      border: 1px solid #1e2d4a;
+      border-radius: 14px;
+      padding: 24px;
+      margin-bottom: 16px;
+    }
+    .label {
+      color: #6677aa;
+      font-size: 0.75rem;
+      text-transform: uppercase;
+      letter-spacing: 1px;
+      margin-bottom: 12px;
+    }
+    input {
+      width: 100%;
+      background: #1a1f3a;
+      color: #4a9eff;
+      font-size: 4rem;
+      font-weight: bold;
+      text-align: center;
+      border: 2px solid #2a3a6a;
+      border-radius: 12px;
+      padding: 16px 0;
+      outline: none;
+      transition: border-color 0.3s, opacity 0.3s;
+    }
+    input:focus { border-color: #4a9eff; }
+    input:disabled { opacity: 0.3; }
+    input[type=number]::-webkit-inner-spin-button,
+    input[type=number]::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
+    input[type=number] { -moz-appearance: textfield; }
+    .overlay { display: none; position: absolute; inset: 0; z-index: 10; }
+    .input-wrapper { position: relative; }
+    .input-wrapper.desactivado input { opacity: 0.3; }
+
+    .toggle-container {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+    .toggle-label {
+      color: #8899bb;
+      font-size: 0.9rem;
+    }
+    .toggle {
+      position: relative;
+      width: 56px;
+      height: 30px;
+      flex-shrink: 0;
+      cursor: pointer;
+    }
+    .toggle input { display: none; }
+    .toggle .slider {
+      position: absolute;
+      inset: 0;
+      background: #2a3a6a;
+      border-radius: 30px;
+      transition: background 0.3s;
+    }
+    .toggle .slider::before {
+      content: '';
+      position: absolute;
+      width: 24px; height: 24px;
+      left: 3px; bottom: 3px;
+      background: #667;
+      border-radius: 50%;
+      transition: all 0.3s;
+    }
+    .toggle input:checked + .slider { background: #1a6a3a; }
+    .toggle input:checked + .slider::before {
+      transform: translateX(26px);
+      background: #44ff88;
+    }
+    .badge {
+      display: none;
+      padding: 10px 14px;
+      border-radius: 10px;
+      font-size: 0.85rem;
+      font-weight: 600;
+      text-align: center;
+    }
+    .badge.on {
+      display: block;
+      background: #1a3a1a;
+      border: 1px solid #44ff88;
+      color: #44ff88;
+    }
+    .badge.off {
+      display: block;
+      background: #2a1a1a;
+      border: 1px solid #ff4444;
+      color: #ff6666;
+    }
+    .ultimo-card .valor { color: #44ff88; font-size: 2.5rem; font-weight: bold; }
+    .ultimo-card .hora { color: #556688; font-size: 0.8rem; margin-top: 4px; }
+    .footer { color: #334; font-size: 0.75rem; text-align: center; margin-top: 20px; }
+    .error-msg {
+      display: none;
+      background: #2a1a1a;
+      border: 1px solid #ff4444;
+      border-radius: 8px;
+      padding: 10px;
+      color: #ff6666;
+      font-size: 0.8rem;
+      text-align: center;
+      margin-bottom: 16px;
+    }
+    .error-msg.show { display: block; }
+    .vacio { margin-bottom: 24px; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <h1>Control CSI</h1>
+      <div class="estado">
+        <span class="dot" id="dot"></span>
+        <span id="texto-estado">Conectando...</span>
+      </div>
+    </header>
+
+    <div class="error-msg" id="error-msg"></div>
+
+    <div class="card">
+      <div class="label">Override - Sobrescribir datos del ESP32</div>
+      <div class="toggle-container">
+        <span class="toggle-label">Mostrar datos reales</span>
+        <label class="toggle">
+          <input type="checkbox" id="toggle-override">
+          <span class="slider"></span>
+        </label>
+        <span class="toggle-label">Usar control manual</span>
+      </div>
+    </div>
+
+    <div class="badge off" id="badge-estado">Esperando conexión...</div>
+
+    <div class="vacio"></div>
+
+    <div class="card">
+      <div class="label">Personas en el laboratorio</div>
+      <div class="input-wrapper" id="input-wrapper">
+        <input type="number" id="input-personas" min="0" max="20" value="" placeholder="0" disabled>
+      </div>
+    </div>
+
+    <div class="card ultimo-card" id="ultimo-card" style="display:none">
+      <div class="label">Último envío</div>
+      <div class="valor" id="ultimo-valor">0 personas</div>
+      <div class="hora" id="ultimo-hora"></div>
+    </div>
+
+    <div class="footer">El número se envía automáticamente al activar el override</div>
+  </div>
+
+  <script>
+    const socket = io({ reconnection: true, reconnectionDelay: 2000 });
+    const input = document.getElementById('input-personas');
+    const toggle = document.getElementById('toggle-override');
+    const dot = document.getElementById('dot');
+    const textoEstado = document.getElementById('texto-estado');
+    const errorMsg = document.getElementById('error-msg');
+    const badge = document.getElementById('badge-estado');
+    const ultimoCard = document.getElementById('ultimo-card');
+    const ultimoValor = document.getElementById('ultimo-valor');
+    const ultimoHora = document.getElementById('ultimo-hora');
+    let overrideActivo = false;
+
+    function setEstado(tipo, msg) {
+      dot.className = 'dot';
+      if (tipo === 'on') dot.classList.add('on');
+      else if (tipo === 'connecting') dot.classList.add('connecting');
+      textoEstado.textContent = msg;
+    }
+
+    function actualizarBadge(activo) {
+      if (!socket.connected) {
+        badge.className = 'badge off';
+        badge.textContent = 'Desconectado del servidor';
+        return;
+      }
+      badge.className = 'badge';
+      if (activo) {
+        badge.classList.add('on');
+        badge.textContent = 'Override ACTIVADO - Mostrando valor manual';
+      } else {
+        badge.classList.add('off');
+        badge.textContent = 'Override DESACTIVADO - Mostrando datos del ESP32';
+      }
+    }
+
+    socket.on('connect', () => {
+      setEstado('on', 'Conectado');
+      errorMsg.classList.remove('show');
+      if (overrideActivo) input.disabled = false;
+      actualizarBadge(overrideActivo && socket.connected);
+    });
+
+    socket.on('disconnect', () => {
+      setEstado('off', 'Desconectado');
+      input.disabled = true;
+      actualizarBadge(false);
+    });
+
+    socket.on('connect_error', () => {
+      setEstado('off', 'Sin conexión');
+      input.disabled = true;
+      actualizarBadge(false);
+    });
+
+    socket.on('modo_actualizado', (data) => {
+      overrideActivo = data.activo;
+      toggle.checked = overrideActivo;
+      input.disabled = !overrideActivo;
+      actualizarBadge(overrideActivo);
+    });
+
+    toggle.addEventListener('change', function() {
+      const activo = this.checked;
+      input.disabled = !activo;
+      if (activo && input.value) {
+        input.disabled = false;
+        input.focus();
+      }
+      socket.emit('cambiar_modo', { activo: activo });
+    });
+
+    input.addEventListener('input', function() {
+      const val = parseInt(this.value, 10);
+      if (isNaN(val) || val < 0 || !overrideActivo) return;
+
+      const confianza = (85 + Math.random() * 10).toFixed(1);
+      socket.emit('control_datos', {
+        personas: val,
+        confianza: parseFloat(confianza),
+        csi_data: [],
+        esp32_conectado: true
+      });
+
+      const ahora = new Date();
+      const hora = ahora.toLocaleTimeString('es-CL', { hour12: false });
+      ultimoValor.textContent = val + ' personas';
+      ultimoHora.textContent = hora;
+      ultimoCard.style.display = 'block';
+    });
+
+    input.addEventListener('focus', function() { this.select(); });
+  </script>
+</body>
+</html>
